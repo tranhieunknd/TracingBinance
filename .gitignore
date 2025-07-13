@@ -13,3 +13,5 @@ build/
 *.zip
 *.spec
 dist/
+log_server/
+bot_state.json

@@ -1,22 +1,45 @@
-
 import sys
 from binance_coin.services.trading_bot import TradingBot
 
+# Thêm Prometheus metrics
+from prometheus_client import start_http_server, Counter, Gauge
+# Thêm OpenTelemetry tracing
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+# Khởi tạo metric Prometheus
+BOT_RUNS = Counter('bot_runs_total', 'Số lần bot được khởi động')
+BOT_ERRORS = Counter('bot_errors_total', 'Số lỗi khởi tạo bot')
+BOT_STATUS = Gauge('bot_status', 'Trạng thái bot (1=running, 0=stopped)')
+
+# Khởi tạo tracing provider
+trace.set_tracer_provider(TracerProvider())
+# otlp_exporter = OTLPSpanExporter()
+# span_processor = BatchSpanProcessor(otlp_exporter)
+# trace.get_tracer_provider().add_span_processor(span_processor)
+tracer = trace.get_tracer(__name__)
 
 def main():
     """
     Entry point chính
     """
-    try:
-        bot = TradingBot()
-        bot.run()
-        
-    except Exception as e:
-        print(f"❌ Lỗi khởi tạo bot: {e}")
-        return 1
-        
+    # Start Prometheus metrics server trên port 8000
+    # start_http_server(8000)
+    BOT_RUNS.inc()
+    BOT_STATUS.set(1)
+    with tracer.start_as_current_span("main"):  # Bắt đầu trace cho main
+        try:
+            bot = TradingBot()
+            bot.run()
+        except Exception as e:
+            print(f"❌ Lỗi khởi tạo bot: {e}")
+            BOT_ERRORS.inc()
+            BOT_STATUS.set(0)
+            return 1
+        BOT_STATUS.set(0)
     return 0
-
 
 if __name__ == '__main__':
     exit_code = main()

@@ -1,2 +1,182 @@
 {
-    "BABYUSDT": 
+    "BABYUSDT_5m": {
+        "coin_symbol": "BABYUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    },
+    "BABYUSDT_15m": {
+        "coin_symbol": "BABYUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "BABYUSDT_1h": {
+        "coin_symbol": "BABYUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "IOSTUSDT_15m": {
+        "coin_symbol": "IOSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "IOSTUSDT_1h": {
+        "coin_symbol": "IOSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "IOSTUSDT_5m": {
+        "coin_symbol": "IOSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    },
+    "UMAUSDT_1h": {
+        "coin_symbol": "UMAUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "UMAUSDT_15m": {
+        "coin_symbol": "UMAUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "UMAUSDT_5m": {
+        "coin_symbol": "UMAUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    },
+    "SOPHUSDT_1h": {
+        "coin_symbol": "SOPHUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "SOPHUSDT_15m": {
+        "coin_symbol": "SOPHUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": "2025-07-06T15:55:37.410505",
+        "buy_price": 0.03089,
+        "position_active": "CO_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "RVNUSDT_1h": {
+        "coin_symbol": "RVNUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "RVNUSDT_15m": {
+        "coin_symbol": "RVNUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "SOPHUSDT_5m": {
+        "coin_symbol": "SOPHUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    },
+    "JSTUSDT_1h": {
+        "coin_symbol": "JSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "1h"
+    },
+    "JSTUSDT_15m": {
+        "coin_symbol": "JSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": "2025-07-06T16:02:11.814631",
+        "buy_price": 0.03449,
+        "position_active": "CO_VI_THE",
+        "profit": 0,
+        "interval": "15m"
+    },
+    "RVNUSDT_5m": {
+        "coin_symbol": "RVNUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    },
+    "JSTUSDT_5m": {
+        "coin_symbol": "JSTUSDT",
+        "sell_time": null,
+        "sell_price": null,
+        "buy_time": null,
+        "buy_price": null,
+        "position_active": "KHONG_VI_THE",
+        "profit": 0,
+        "interval": "5m"
+    }
+}
