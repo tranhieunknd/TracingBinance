@@ -66,6 +66,7 @@ class SellBuyRepo:
     async def update_max_profit(sell_buy: SellBuy, current_profit: float) -> bool:
         if sell_buy:
             sell_buy.max_profit = max(sell_buy.max_profit, current_profit)
+            sell_buy.current_profit = current_profit
             await sell_buy.save()
             return True
         return False

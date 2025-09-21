@@ -25,6 +25,7 @@ class SellBuy(Model):
     trade_status = fields.CharField(max_length=10, default=labels.TRADE_STATUS_INIT) # O: open, C: closed, I: init, BP: by pass (ko giao dich)
     
     max_profit = fields.FloatField(default=0.0)
+    current_profit = fields.FloatField(default=0.0)
     modify_time = fields.DatetimeField(auto_now=True)
 
     def __str__(self):
