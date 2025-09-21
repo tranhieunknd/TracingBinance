@@ -8,11 +8,12 @@ import datetime
 
 from binance_coin.utils.common import AsciiFilter, SignalFilter
 from opentelemetry import trace
+from binance_coin.config.env import EnvConfig
 
-log_level_str = os.getenv('LOG_LEVEL', 'INFO')
-log_filename = os.getenv('LOG_FILENAME', 'trading_bot.log')
+log_level_str = EnvConfig.LOG_LEVEL_VALUE()
+log_filename = EnvConfig.LOG_FILENAME_VALUE()
 # >>> THÊM TÊN FILE LOG CHO TÍN HIỆU <<<
-signal_log_filename = os.getenv('SIGNAL_LOG_FILENAME', 'signals.log')
+signal_log_filename = EnvConfig.SIGNAL_LOG_FILENAME_VALUE()
 
 LOG_LEVELS = {
     'DEBUG': logging.DEBUG,

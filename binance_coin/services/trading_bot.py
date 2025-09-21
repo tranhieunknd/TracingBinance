@@ -14,17 +14,21 @@ from apscheduler.executors.pool import ThreadPoolExecutor
 import datetime
 from opentelemetry.context import get_current, attach
 from opentelemetry import trace
+from binance_coin.config.env import EnvConfig
+from apscheduler.executors.asyncio import AsyncIOExecutor
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-# Fix relative imports
-from binance_coin.services.manager_coin import ManagementCoin
-from binance_coin.models.sell_buy import SellBuy
-from binance_coin.enums.position_state import PositionState
-import binance_coin.utils.log_common as logCommon
+
 
 # Fix console output buffering and encoding
 sys.stdout.reconfigure(line_buffering=True, encoding='utf-8')
 sys.stderr.reconfigure(line_buffering=True, encoding='utf-8')
 os.environ['PYTHONIOENCODING'] = 'utf-8'
+
+from binance_coin.models.sell_buy import SellBuy
+from binance_coin.enums.position_state import PositionState
+import binance_coin.utils.log_common as logCommon
+from binance_coin.repo.sell_buy_repo import SellBuyRepo
 
 class TradingBot:
     """
@@ -47,29 +51,30 @@ class TradingBot:
         # Bot state
         self.is_running = True
 
+        # Xóa quản lý trạng thái file
         # Khoi tao quan li coin
-        self.management_coin = ManagementCoin(self.file_state)
+        # self.management_coin = ManagementCoin(self.file_state)
         
     def _load_config(self):
         """Load configuration từ environment variables"""
-        self.api_key = os.getenv('API_KEY')
-        self.secret_key = os.getenv('SECRET_KEY')
+        self.api_key = EnvConfig.API_KEY_VALUE()
+        self.secret_key = EnvConfig.SECRET_KEY_VALUE()
         
         if not self.api_key or self.api_key == 'YOUR_API_KEY':
             raise ValueError("API_KEY chưa được cấu hình trong file .env")
             
-        self.coin_symbol = os.getenv('COIN_SYMBOL', 'BTCUSDT')
-        coin_symbol_list_str = os.getenv('COIN_LIST_SYMBOL', 'BTCUSDT')
+        self.coin_symbol = EnvConfig.COIN_SYMBOL_VALUE()
+        coin_symbol_list_str = EnvConfig.COIN_LIST_SYMBOL_VALUE()
         self.coin_symbol_list = [symbol.strip() for symbol in coin_symbol_list_str.split('|') if symbol.strip()]
         
-        self.time_interval = os.getenv('COIN_TIME_INTERVAL', '15m')
-        self.sleep_interval = int(os.getenv('COIN_SLEEP_INTERVAL_SECONDS', 60))
+        self.time_interval = EnvConfig.COIN_TIME_INTERVAL_VALUE()
+        self.sleep_interval = EnvConfig.COIN_SLEEP_INTERVAL_VALUE()
 
-        self.coin_multi_intervals = os.getenv('COIN_MULTI_INTERVALS')
+        self.coin_multi_intervals = EnvConfig.COIN_MULTI_INTERVALS_VALUE()
         
         self.logger.info(f"Cau hinh loaded: {len(self.coin_symbol_list)} coins, interval: {self.time_interval}")
 
-        self.file_state = os.getenv('STATE_FILE', 'bot_state.json')
+        self.file_state = EnvConfig.STATE_FILE_VALUE()
         
     def _init_binance_client(self):
         """Khởi tạo Binance client"""
@@ -158,7 +163,7 @@ class TradingBot:
             Tuple[PositionState, float]: Trạng thái vị thế đề xuất (MUA, BÁN, KHÔNG VỊ THẾ) và giá đề xuất để mua hoặc bán
         """
         try:
-            current_position: PositionState = current_coin_item.get_position()
+            current_position: PositionState = current_coin_item.position_active if current_coin_item else PositionState.KHONG_VI_THE
             # Lấy dữ liệu
             df = self.get_historical_data(symbol, interval)
             if df is None:
@@ -192,13 +197,16 @@ class TradingBot:
             
             # cat loi -1% va cắt lãi 2%
             if current_position == PositionState.CO_VI_THE:
-                buy_price = current_coin_item.get_buy_price()
+                buy_price = current_coin_item.buy_price
+                max_profit = current_coin_item.max_profit
                 if buy_price:
-                    profit_percent = current_coin_item.get_profit_price_current(current_price)
+
+                    profit_percent = asyncio.run(SellBuyRepo.get_profit_price_current(current_coin_item, current_price))
+
                     if profit_percent < -1.0:
                         return PositionState.KHONG_VI_THE, current_price  # Cắt lỗ -1%
-                    elif profit_percent > 2.0:
-                        return PositionState.KHONG_VI_THE, current_price  # Cắt lãi 2%
+                    elif max_profit * 2 / 3 > profit_percent > 2.0:
+                        return PositionState.KHONG_VI_THE, current_price  # Cắt lãi khi lợi nhuận giảm xuống dưới 2/3 của lợi nhuận tối đa và tối thiểu 2%
 
             # Logic tín hiệu MUA
             ma_crossover_buy = (
@@ -244,13 +252,13 @@ class TradingBot:
             # Force flush immediately after each log
             self._force_flush_logs()
             
-            return PositionState.NONE, 0
+            return PositionState.NONE, current_price
             
         except Exception as e:
             self.logger.error(f"❌ Loi khi phan tich {symbol}: {e}")
             return PositionState.NONE, 0
 
-    def process_signal(self, symbol: str, position_suggest: PositionState, price_suggest: float, item: SellBuy):
+    async def process_signal(self, symbol: str, position_suggest: PositionState, price_suggest: float, item: Optional[SellBuy] = None):
         """
         Xử lý tín hiệu giao dịch
         Args:
@@ -260,12 +268,21 @@ class TradingBot:
             item (SellBuy): Đối tượng SellBuy hiện tại của coin
         """
         try:
+            interval = item.interval if item else self.time_interval
             if position_suggest == PositionState.CO_VI_THE:
                 # Chỉ thực hiện mua nếu không có vị thế
-                if item.get_position() == PositionState.CO_VI_THE:
+                if item and item.position_active == PositionState.CO_VI_THE.value:
                     self.logger.info(f"⚠️ {symbol} already has a position, skipping buy.")
                     return
-                item.buy(price_suggest)
+                # Đặt lệnh mua thị trường trên Binance
+                # order = self.client.create_order(
+                #     symbol=symbol,
+                #     side='BUY',
+                #     type='MARKET',
+                #     quantity=item.get_quantity() if item else 1  # Sửa lại logic lấy số lượng nếu cần
+                # )
+                # self.logger.info(f"Đã đặt lệnh BUY MARKET cho {symbol}: {order}")
+                await SellBuyRepo.buy(symbol, interval, price_suggest)
 
                 # Lấy thông tin giá mới nhất
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
@@ -276,11 +293,10 @@ class TradingBot:
                 self.logger.warning(f"Executing BUY order for {symbol} interval {item.get_interval()} at price suggest {price_suggest:.4f} and market value {current_price_str} ")
                 
             elif position_suggest == PositionState.KHONG_VI_THE:
-                # Chỉ thực hiện bán nếu đang có vị thế
-                if item.get_position() != PositionState.CO_VI_THE:
+                if not item or item.position_active != PositionState.CO_VI_THE.value:
                     self.logger.info(f"⚠️ {symbol} does not have a position, skipping sell.")
                     return
-                item.sell(price_suggest)  # Fix: should be sell, not buy
+                await SellBuyRepo.sell(symbol, interval, price_suggest)
 
                 # Lấy thông tin giá mới nhất
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
@@ -290,18 +306,20 @@ class TradingBot:
 
                 self.logger.warning(f"Executing SELL order for {symbol} interval {item.get_interval()} at price {price_suggest:.4f} and market value {current_price_str} with effective {item.get_profit_price()} ")
                 
-            self.management_coin.save_state()
+            # self.management_coin.save_state()  # Xóa lưu file
         except Exception as e:
             self.logger.error(f"Error processing signal for {symbol}: {e}")
 
-    def _analyze_and_process_coin(self, symbol: str):
+    async def _analyze_and_process_coin(self, symbol: str):
         from opentelemetry import trace
         tracer = trace.get_tracer(__name__)
         with tracer.start_as_current_span(f"analyze_{symbol}"):
             try:
-                item: SellBuy = self.management_coin.get_item_coin(symbol)
+                interval = self.time_interval
+                # Truy xuất trạng thái từ DB
+                item = await SellBuyRepo.get_by_symbol_interval(symbol, interval)
                 position_suggest, price_suggest = self.analyze_and_signal(
-                    symbol, self.time_interval, item
+                    symbol, interval, item
                 )
                 if position_suggest != PositionState.NONE:
                     self.process_signal(symbol, position_suggest, price_suggest, item)
@@ -334,32 +352,49 @@ class TradingBot:
         except Exception as e:
             self.logger.error(f"❌ Lỗi trong chu kỳ phân tích: {e}")
 
-    def _interval_job(self, interval, sleep_time):
+    async def _interval_job(self, interval, sleep_time):
         from opentelemetry.context import get_current, attach
         ctx = get_current()
         for symbol in self.coin_symbol_list:
             try:
                 token = attach(ctx)
                 try:
-                    item: SellBuy = self.management_coin.get_item_coin(symbol, interval)
+                    # Truy xuất trạng thái từ DB
+                    item = await SellBuyRepo.get_by_symbol_interval(symbol, interval)
+                    if not item:
+                        # Khởi tạo đối tượng mới sellbuy cho item
+                        item = SellBuy(
+                            coin_symbol=symbol,
+                            interval=interval,
+                        )
                     position_suggest, price_suggest = self.analyze_and_signal(symbol, interval, item)
+
+                    # Cập nhật lợi nhuận tối đa
+                    if item:
+                        profit_percent = await SellBuyRepo.get_profit_price_current(item, price_suggest)
+                        await SellBuyRepo.update_max_profit(item, profit_percent)
+
+                    # TEST fix tạm lenh neu co vi the
+                    # await SellBuyRepo.buy(symbol, item.interval, price_suggest)
+
+                    # Xử lý tín hiệu nếu có (thực hiện lệnh mua/bán)
                     if position_suggest != PositionState.NONE:
-                        self.process_signal(symbol, position_suggest, price_suggest, item)
+                        await self.process_signal(symbol, position_suggest, price_suggest, item)
                 finally:
                     pass  # Không cần detach
             except Exception as e:
-                self.logger.error(f"[Interval {interval}] Lỗi khi xử lý {symbol}: {e}")
+                self.logger.error(f"[Interval {interval}] Loi khi xu ly {symbol}: {e}")
         self.logger.info(f"[Interval {interval}] Waiting {sleep_time} seconds for next job...")
         self._force_flush_logs()
 
-    def run(self):
+    async def run(self):
         """
         Chạy bot chính với chế độ single hoặc multi (APScheduler)
         """
         self.logger.info("=" * 50)
         self.logger.info("STARTING TRADING BOT")
         self.logger.info(f"Coin list: {', '.join(self.coin_symbol_list)}")
-        mode = os.getenv('MODE', 'single').lower()
+        mode = EnvConfig.MODE_VALUE().lower()
         if mode == 'multi':
             multi_intervals = self.coin_multi_intervals
             if multi_intervals is None:
@@ -374,9 +409,9 @@ class TradingBot:
             
             self.logger.info(f"Multi-interval config: {interval_sleep_map}")
             self.is_running = True
-            executors = {'default': ThreadPoolExecutor(20)}
-            scheduler = BackgroundScheduler(executors=executors)
-            
+            executors = {'default': AsyncIOExecutor()}
+            scheduler = AsyncIOScheduler(executors=executors, job_defaults={ 'max_instances': 30, 'coalesce': True, 'misfire_grace_time': 60 })
+
             for interval, sleep_time in interval_sleep_map.items():
                 scheduler.add_job(
                     self._interval_job,
@@ -389,17 +424,17 @@ class TradingBot:
             scheduler.start()
             try:
                 while self.is_running:
-                    time.sleep(1)
+                    await asyncio.sleep(1)
             except KeyboardInterrupt:
                 self.logger.info("Received stop signal (Ctrl+C). Shutting down.")
                 self.is_running = False
                 scheduler.shutdown(wait=False)
             finally:
                 self.logger.info("Trading Bot stopped.")
-                self.management_coin.save_state()
+                # self.management_coin.save_state()  # Xóa lưu file
         else:
             # Single mode: chạy như cũ
-            self.run_mode_single()
+            await self.run_mode_single()
     
     def run_mode_single(self):
         self.logger.info("Running in single mode.")
@@ -419,7 +454,7 @@ class TradingBot:
             self.logger.critical("Critical error in main loop!", exc_info=True)
         finally:
             self.logger.info("Trading Bot stopped.")
-            self.management_coin.save_state()
+            # self.management_coin.save_state()  # Xóa lưu file
 
     def _force_flush_logs(self):
         """Force flush all output buffers"""
@@ -444,6 +479,6 @@ class TradingBot:
         Dừng bot
         """
         self.is_running = False
-        self.management_coin.save_state()
+        # self.management_coin.save_state()  # Xóa lưu file
         self.logger.info("🛑 Bot đang được dừng...")
 

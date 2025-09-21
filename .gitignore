@@ -15,3 +15,6 @@ build/
 dist/
 log_server/
 bot_state.json
+*.sqlite3*
+*.json
+*.db

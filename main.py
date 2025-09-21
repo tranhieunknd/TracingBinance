@@ -1,5 +1,7 @@
+import asyncio
 import sys
 from binance_coin.services.trading_bot import TradingBot
+import binance_coin.db as db
 
 # Thêm Prometheus metrics
 from prometheus_client import start_http_server, Counter, Gauge
@@ -21,7 +23,7 @@ trace.set_tracer_provider(TracerProvider())
 # trace.get_tracer_provider().add_span_processor(span_processor)
 tracer = trace.get_tracer(__name__)
 
-def main():
+async def main():
     """
     Entry point chính
     """
@@ -31,8 +33,9 @@ def main():
     BOT_STATUS.set(1)
     with tracer.start_as_current_span("main"):  # Bắt đầu trace cho main
         try:
+            await db.init_db()
             bot = TradingBot()
-            bot.run()
+            await bot.run()
         except Exception as e:
             print(f"❌ Lỗi khởi tạo bot: {e}")
             BOT_ERRORS.inc()
@@ -42,5 +45,5 @@ def main():
     return 0
 
 if __name__ == '__main__':
-    exit_code = main()
+    exit_code = asyncio.run(main())
     sys.exit(exit_code)
