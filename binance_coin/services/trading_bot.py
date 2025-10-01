@@ -18,6 +18,8 @@ from binance_coin.config.env import EnvConfig
 from apscheduler.executors.asyncio import AsyncIOExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from binance_coin.services.adapter_ewallet_exchange import AdapterEwalletExchange
+
 
 
 # Fix console output buffering and encoding
@@ -46,7 +48,15 @@ class TradingBot:
         self._load_config()
         
         # Initialize Binance client
-        self._init_binance_client()
+        try:
+            self.adapter = AdapterEwalletExchange()
+            self.client = self.adapter.get_client_ewallet()
+        except (ValueError, BinanceAPIException) as e:
+            self.logger.error(f"❌ Loi ket noi Binance API: {e}")
+            raise
+        except Exception as e:
+            self.logger.error(f"❌ Loi Khong xac dinh khi ket noi API: {e}")
+            raise
         
         # Bot state
         self.is_running = True
@@ -75,24 +85,6 @@ class TradingBot:
         self.logger.info(f"Cau hinh loaded: {len(self.coin_symbol_list)} coins, interval: {self.time_interval}")
 
         self.file_state = EnvConfig.STATE_FILE_VALUE()
-        
-    def _init_binance_client(self):
-        """Khởi tạo Binance client"""
-        try:
-            self.client = Client(self.api_key, self.secret_key)
-            # self.client.API_URL = 'https://testnet.binance.vision/api'
-            
-            # Test connection
-            account_info = self.client.get_account()
-            self.logger.info("✅ Ket noi Binance API thanh cong!")
-            self.logger.info(f"Account status: {account_info.get('accountType', 'Unknown')}")
-            
-        except (ValueError, BinanceAPIException) as e:
-            self.logger.error(f"❌ Loi ket noi Binance API: {e}")
-            raise
-        except Exception as e:
-            self.logger.error(f"❌ Loi Khong xac dinh khi ket noi API: {e}")
-            raise
     
     def get_historical_data(self, symbol: str, interval: str, lookback: str = "5 days ago UTC") -> Optional[pd.DataFrame]:
         """
@@ -100,9 +92,9 @@ class TradingBot:
         """
         try:
             self.logger.debug(f"📊 Đang tải dữ liệu lịch sử cho {symbol}...")
-            
+
             klines = self.client.get_historical_klines(symbol, interval, lookback)
-            
+
             if not klines:
                 self.logger.warning(f"⚠️ Khong có dữ liệu cho {symbol}")
                 return None
@@ -152,6 +144,7 @@ class TradingBot:
             self.logger.error(f"❌ Lỗi khi tính MA: {e}")
             return None
 
+    # Phân tích kỹ thuật và đưa ra tín hiệu giao dịch
     def analyze_and_signal(self, symbol: str, interval: str, current_coin_item: SellBuy, ) -> Tuple[PositionState, float]:
         """
         Phân tích kỹ thuật và đưa ra tín hiệu giao dịch
@@ -229,6 +222,7 @@ class TradingBot:
                 return PositionState.CO_VI_THE, current_price
             
             # Logic tín hiệu BÁN
+            # Xác dinh diem giao xuong
             ma_crossover_sell = (
                 previous_candle['MA7'] > previous_candle['MA25'] and 
                 last_candle['MA7'] < last_candle['MA25']
@@ -258,6 +252,7 @@ class TradingBot:
             self.logger.error(f"❌ Loi khi phan tich {symbol}: {e}")
             return PositionState.NONE, 0
 
+    # Xử lý tín hiệu giao dịch
     async def process_signal(self, symbol: str, position_suggest: PositionState, price_suggest: float, item: Optional[SellBuy] = None):
         """
         Xử lý tín hiệu giao dịch

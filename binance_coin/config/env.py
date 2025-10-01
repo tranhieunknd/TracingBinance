@@ -68,6 +68,9 @@ class EnvConfig:
     @classmethod
     def SIGNAL_LOG_FILENAME_VALUE(cls):
         return get_env("SIGNAL_LOG_FILENAME", 'signals.log')
+    @classmethod
+    def ENV_VALUE(cls):
+        return get_env("ENV", 'development')
 
 def get_env(key, default=None, cast_type=None):
     value = os.getenv(key, default)
