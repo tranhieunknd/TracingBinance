@@ -18,6 +18,7 @@ from binance_coin.config.env import EnvConfig
 from apscheduler.executors.asyncio import AsyncIOExecutor
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from binance_coin.constants import labels
 from binance_coin.services.adapter_ewallet_exchange import AdapterEwalletExchange
 
 
@@ -145,7 +146,7 @@ class TradingBot:
             return None
 
     # Phân tích kỹ thuật và đưa ra tín hiệu giao dịch
-    def analyze_and_signal(self, symbol: str, interval: str, current_coin_item: SellBuy, ) -> Tuple[PositionState, float]:
+    async def analyze_and_signal(self, symbol: str, interval: str, current_coin_item: SellBuy, ) -> Tuple[PositionState, float]:
         """
         Phân tích kỹ thuật và đưa ra tín hiệu giao dịch
         Args:
@@ -156,7 +157,7 @@ class TradingBot:
             Tuple[PositionState, float]: Trạng thái vị thế đề xuất (MUA, BÁN, KHÔNG VỊ THẾ) và giá đề xuất để mua hoặc bán
         """
         try:
-            current_position: PositionState = current_coin_item.position_active if current_coin_item else PositionState.KHONG_VI_THE
+            current_position: PositionState = current_coin_item.position_active if current_coin_item else PositionState.KHONG_VI_THE.value
             # Lấy dữ liệu
             df = self.get_historical_data(symbol, interval)
             if df is None:
@@ -168,7 +169,6 @@ class TradingBot:
                 self.logger.warning(f"⚠️ Khong đủ dữ liệu để phân tích {symbol}")
                 return PositionState.NONE, 0
             
-            
             # Lấy thông tin giá mới nhất
             ticker = self.client.get_symbol_ticker(symbol=symbol)
             
@@ -178,81 +178,61 @@ class TradingBot:
             current_price = float(ticker['price'])
             
             # Log thong tin phan tich (English only)
-            position_status = "HAS_POSITION" if current_position == PositionState.CO_VI_THE else "NO_POSITION"
+            position_status = "HAS_POSITION" if current_position == PositionState.CO_VI_THE.value else "NO_POSITION"
             self.logger.info(f"{symbol}-{interval} => Analysis | Status: {position_status} | Price: {current_price:.4f} | MA7: {last_candle['MA7']:.4f} | MA25: {last_candle['MA25']:.4f}")
-            
-            # Log thông tin lợi nhuận tạm tính nếu đang có vị thế
-            # if current_position == PositionState.CO_VI_THE:
-            #     buy_price = current_coin_item.get_buy_price()
-            #     if buy_price:
-            #         profit_percent = current_coin_item.get_profit_price_current(current_price)
-            #         self.logger.warning(f"{symbol}-{interval} => Temporary Profit : {profit_percent:+.2f}% | Buy Price: {buy_price:.4f} | Current Price: {current_price:.4f}")
-            
-            # cat loi -1% va cắt lãi 2%
-            if current_position == PositionState.CO_VI_THE:
-                buy_price = current_coin_item.buy_price
-                max_profit = current_coin_item.max_profit
-                if buy_price:
-
-                    profit_percent = asyncio.run(SellBuyRepo.get_profit_price_current(current_coin_item, current_price))
-
-                    if profit_percent < -1.0:
-                        return PositionState.KHONG_VI_THE, current_price  # Cắt lỗ -1%
-                    elif max_profit * 2 / 3 > profit_percent > 2.0:
-                        return PositionState.KHONG_VI_THE, current_price  # Cắt lãi khi lợi nhuận giảm xuống dưới 2/3 của lợi nhuận tối đa và tối thiểu 2%
-
             # Logic tín hiệu MUA
             ma_crossover_buy = (
                 previous_candle['MA7'] < previous_candle['MA25'] and 
                 last_candle['MA7'] > last_candle['MA25']
             )
-            ma7_rising = last_candle['MA7'] > previous_candle['MA7'] and last_candle['MA7'] < current_price # giá hiện tại phải cao hơn đường MA7
             
-            
-            # Chi mua khi chua co vi the
-            if ma_crossover_buy and ma7_rising and current_position != PositionState.CO_VI_THE:
+            ma7_rising = last_candle['MA7'] > previous_candle['MA7'] and last_candle['MA7'] < current_price
+            if ma_crossover_buy and ma7_rising and current_position != PositionState.CO_VI_THE.value:
                 self.logger.info("=" * 60)
                 self.logger.info(f"BUY SIGNAL: {symbol} - {interval} | Price: {current_price:.4f}")
                 self.logger.info(f"Reason: MA7 crosses above MA25 and MA7 rising")
                 self.logger.info(f"Signal price: {current_price:.4f}")
                 self.logger.info("=" * 60)
-                
-                # Force flush log
                 sys.stdout.flush()
                 return PositionState.CO_VI_THE, current_price
             
             # Logic tín hiệu BÁN
-            # Xác dinh diem giao xuong
+
+            # cat loi -1% va cắt lãi 2%
+            if current_position == PositionState.CO_VI_THE.value:
+                buy_price = current_coin_item.buy_price
+                max_profit = current_coin_item.max_profit
+                if buy_price:
+
+                    profit_percent = await SellBuyRepo.get_profit_price_current(current_coin_item, current_price)
+
+                    # Lỗ < -1%
+                    if profit_percent < -1.0:
+                        return PositionState.KHONG_VI_THE, current_price  # Cắt lỗ -1%
+                    # Cắt lãi khi lợi nhuận giảm xuống dưới 2/3 của lợi nhuận tối đa và tối thiểu 2%
+                    elif max_profit * 2 / 3 > profit_percent > 2.0:
+                        self.logger.warning(f"{symbol}-{interval} => Cut profit | Current Price: {current_price:.4f} | Profit: {profit_percent:+.2f}%") 
+                        return PositionState.KHONG_VI_THE, current_price  # Cắt lãi khi lợi nhuận giảm xuống dưới 2/3 của lợi nhuận tối đa và tối thiểu 2%
+                    # Tự động chốt lời khi lợi nhuận > 5%
+                    elif profit_percent >= 5.0:
+                        self.logger.warning(f"{symbol}-{interval} => Take profit | Current Price: {current_price:.4f} | Profit: {profit_percent:+.2f}%")
+                        return PositionState.KHONG_VI_THE, current_price
+
+            # Xác dinh diem giao xuống
             ma_crossover_sell = (
                 previous_candle['MA7'] > previous_candle['MA25'] and 
                 last_candle['MA7'] < last_candle['MA25']
             )
             ma7_falling = last_candle['MA7'] < previous_candle['MA7']
-            
-            # Chi ban khi dang co vi the
-            if ma_crossover_sell and ma7_falling and current_position == PositionState.CO_VI_THE:
-                self.logger.info("=" * 60)
-                self.logger.info(f"SELL SIGNAL: {symbol} - {interval} | Price: {current_price:.4f} | Hieu quả: ")
-                self.logger.info(f"Reason: MA7 crosses below MA25 and MA7 falling")
-                self.logger.info(f"Signal price: {current_price:.4f}")
-                self.logger.info("=" * 60)
-                
-                # Force flush log
-                sys.stdout.flush()
+            if ma_crossover_sell and ma7_falling and current_position == PositionState.CO_VI_THE.value:
                 return PositionState.KHONG_VI_THE, current_price
-            
-            # self.logger.info("No signal. Continue monitoring...")
-            
-            # Force flush immediately after each log
             self._force_flush_logs()
-            
             return PositionState.NONE, current_price
-            
         except Exception as e:
             self.logger.error(f"❌ Loi khi phan tich {symbol}: {e}")
             return PositionState.NONE, 0
 
-    # Xử lý tín hiệu giao dịch
+    # Xử lý tín hiệu giao dịch (Mua/Bán coin)
     async def process_signal(self, symbol: str, position_suggest: PositionState, price_suggest: float, item: Optional[SellBuy] = None):
         """
         Xử lý tín hiệu giao dịch
@@ -277,7 +257,7 @@ class TradingBot:
                 #     quantity=item.get_quantity() if item else 1  # Sửa lại logic lấy số lượng nếu cần
                 # )
                 # self.logger.info(f"Đã đặt lệnh BUY MARKET cho {symbol}: {order}")
-                await SellBuyRepo.buy(symbol, interval, price_suggest)
+                objSellBuy: SellBuy = await SellBuyRepo.buy(symbol, interval, price_suggest)
 
                 # Lấy thông tin giá mới nhất
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
@@ -285,13 +265,21 @@ class TradingBot:
                 current_price = float(ticker['price'])
                 current_price_str = f"{current_price:,.4f}"
 
-                self.logger.warning(f"Executing BUY order for {symbol} interval {item.get_interval()} at price suggest {price_suggest:.4f} and market value {current_price_str} ")
-                
+                self.logger.warning(f"Executing BUY order id {objSellBuy.id} for {symbol} interval {objSellBuy.interval} at price suggest {price_suggest:.4f} and market value {current_price_str} ")
+
             elif position_suggest == PositionState.KHONG_VI_THE:
                 if not item or item.position_active != PositionState.CO_VI_THE.value:
                     self.logger.info(f"⚠️ {symbol} does not have a position, skipping sell.")
                     return
-                await SellBuyRepo.sell(symbol, interval, price_suggest)
+                
+                objSellBuy: SellBuy = await SellBuyRepo.sell(symbol, interval, price_suggest)
+
+                # self.logger.info("=" * 60)
+                # self.logger.info(f"SELL SIGNAL: {symbol} - {interval} | Price: {price_suggest:.4f} | Hieu quả: {objSellBuy.get_profit_price():.4f}")
+                # self.logger.info(f"Reason: MA7 crosses below MA25 and MA7 falling")
+                # self.logger.info(f"Signal price: {current_price:.4f}")
+                # self.logger.info("=" * 60)
+                # sys.stdout.flush()
 
                 # Lấy thông tin giá mới nhất
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
@@ -299,12 +287,13 @@ class TradingBot:
                 current_price = float(ticker['price'])
                 current_price_str = f"{current_price:,.4f}"
 
-                self.logger.warning(f"Executing SELL order for {symbol} interval {item.get_interval()} at price {price_suggest:.4f} and market value {current_price_str} with effective {item.get_profit_price()} ")
+                self.logger.warning(f"Executing SELL order for {symbol} interval {objSellBuy.interval} at price {price_suggest:.4f} and market value {current_price_str} with effective {objSellBuy.profit} ")
                 
             # self.management_coin.save_state()  # Xóa lưu file
         except Exception as e:
             self.logger.error(f"Error processing signal for {symbol}: {e}")
 
+    # Dành cho mode chay single
     async def _analyze_and_process_coin(self, symbol: str):
         from opentelemetry import trace
         tracer = trace.get_tracer(__name__)
@@ -313,7 +302,7 @@ class TradingBot:
                 interval = self.time_interval
                 # Truy xuất trạng thái từ DB
                 item = await SellBuyRepo.get_by_symbol_interval(symbol, interval)
-                position_suggest, price_suggest = self.analyze_and_signal(
+                position_suggest, price_suggest = await self.analyze_and_signal(
                     symbol, interval, item
                 )
                 if position_suggest != PositionState.NONE:
@@ -347,6 +336,7 @@ class TradingBot:
         except Exception as e:
             self.logger.error(f"❌ Lỗi trong chu kỳ phân tích: {e}")
 
+    # Dùng cho mode multi
     async def _interval_job(self, interval, sleep_time):
         from opentelemetry.context import get_current, attach
         ctx = get_current()
@@ -355,19 +345,21 @@ class TradingBot:
                 token = attach(ctx)
                 try:
                     # Truy xuất trạng thái từ DB
-                    item = await SellBuyRepo.get_by_symbol_interval(symbol, interval)
+                    item : SellBuy = None
+                    item = await SellBuyRepo.get_by_symbol_interval_stable(symbol, interval)
                     if not item:
                         # Khởi tạo đối tượng mới sellbuy cho item
                         item = SellBuy(
                             coin_symbol=symbol,
                             interval=interval,
                         )
-                    position_suggest, price_suggest = self.analyze_and_signal(symbol, interval, item)
+                    position_suggest, price_suggest = await self.analyze_and_signal(symbol, interval, item)
 
                     # Cập nhật lợi nhuận tối đa
                     if item:
-                        profit_percent = await SellBuyRepo.get_profit_price_current(item, price_suggest)
-                        await SellBuyRepo.update_max_profit(item, profit_percent)
+                        if item.trade_status == labels.TRADE_STATUS_INIT:
+                            profit_percent = await SellBuyRepo.get_profit_price_current(item, price_suggest)
+                            await SellBuyRepo.update_max_profit(item, profit_percent)
 
                     # TEST fix tạm lenh neu co vi the
                     # await SellBuyRepo.buy(symbol, item.interval, price_suggest)
@@ -375,6 +367,10 @@ class TradingBot:
                     # Xử lý tín hiệu nếu có (thực hiện lệnh mua/bán)
                     if position_suggest != PositionState.NONE:
                         await self.process_signal(symbol, position_suggest, price_suggest, item)
+                    else:
+                        self.logger.info(f"No action for {symbol} at this time.")
+                        # Test tự động mua nếu không có vị thế
+                        # await self.process_signal(symbol, PositionState.CO_VI_THE, price_suggest, item)
                 finally:
                     pass  # Không cần detach
             except Exception as e:
@@ -397,6 +393,7 @@ class TradingBot:
                 return
             interval_sleep_map = {}
 
+            # await SellBuyRepo.buy("RVNUSDT", "5m", 0.01286)
             for pair in multi_intervals.split('|'):
                 if ':' in pair:
                     interval, sleep = pair.split(':', 1)
@@ -430,7 +427,7 @@ class TradingBot:
         else:
             # Single mode: chạy như cũ
             await self.run_mode_single()
-    
+
     def run_mode_single(self):
         self.logger.info("Running in single mode.")
         cycle_count = 0

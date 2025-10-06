@@ -7,7 +7,7 @@ class EnvConfig:
 
     @classmethod
     def DB_TYPE_VALUE(cls):
-        return get_env("DB_TYPE", 'mysql').lower()
+        return get_env("DB_TYPE", 'sqlite').lower()
     @classmethod
     def MYSQL_USER_VALUE(cls):
         return get_env("MYSQL_USER", 'root')

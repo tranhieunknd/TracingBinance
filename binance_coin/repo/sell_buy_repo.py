@@ -9,12 +9,16 @@ class SellBuyRepo:
     """
     @staticmethod
     async def get_by_symbol_interval(coin_symbol: str, interval: str) -> SellBuy:
-        return await SellBuy.filter(coin_symbol=coin_symbol, interval=interval).first()
+        return await SellBuy.filter(coin_symbol=coin_symbol, interval=interval).order_by('-modify_time').first()
+    
+    @staticmethod
+    async def get_by_symbol_interval_stable(coin_symbol: str, interval: str) -> SellBuy:
+        return await SellBuy.filter(coin_symbol=coin_symbol, interval=interval, trade_status__in=[labels.TRADE_STATUS_OPEN]).order_by('-modify_time').first()
 
     @staticmethod
     async def buy(coin_symbol: str, interval: str, amount: float):
         try:
-            obj = await SellBuy.filter(coin_symbol=coin_symbol, interval=interval, trade_status=labels.TRADE_STATUS_OPEN).first()
+            obj = await SellBuy.filter(coin_symbol=coin_symbol, interval=interval, trade_status=labels.TRADE_STATUS_OPEN).order_by('-modify_time').first()
             if obj :
                 obj.trade_status = labels.TRADE_STATUS_BY_PASS
                 await obj.save()
@@ -33,7 +37,12 @@ class SellBuyRepo:
 
     @staticmethod
     async def sell(coin_symbol: str, interval: str, amount: float):
-        obj = await SellBuy.filter(coin_symbol=coin_symbol, interval=interval).first()
+        obj = await SellBuy.filter(
+            coin_symbol=coin_symbol,
+            interval=interval,
+            trade_status__in=[labels.TRADE_STATUS_OPEN],
+
+        ).order_by('-modify_time').first()
         if not obj or obj.buy_price is None:
             raise ValueError("Không thể bán khi chưa mua")
         obj.sell_price = amount
