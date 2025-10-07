@@ -73,7 +73,7 @@ class SellBuyRepo:
     
     @staticmethod
     async def update_max_profit(sell_buy: SellBuy, current_profit: float) -> bool:
-        if sell_buy:
+        if sell_buy and sell_buy.trade_status in [labels.TRADE_STATUS_OPEN]:
             sell_buy.max_profit = max(sell_buy.max_profit, current_profit)
             sell_buy.current_profit = current_profit
             await sell_buy.save()
