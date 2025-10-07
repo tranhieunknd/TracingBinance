@@ -1,3 +1,4 @@
+import time
 from binance.client import Client
 from binance.exceptions import BinanceAPIException
 
@@ -30,14 +31,28 @@ class AdapterEwalletExchange:
     def _init_binance_client(self):
         """Khởi tạo Binance client"""
         try:
-            if EnvConfig.ENV_VALUE() == 'development':
-                self.client.API_URL = 'https://testnet.binance.vision/api'
-            self.client = Client(self.api_key, self.api_secret)
+            testnet=True
+            if EnvConfig.ENV_VALUE() == 'production':
+                testnet=False
+            self.client = Client(self.api_key, self.api_secret, testnet=testnet)
 
+            # self.client.API_URL = 'https://testnet.binance.vision/api'
             
             # Test connection
             self.logger.info("✅ Ket noi Binance API thanh cong!")
             # self.logger.info(f"Account status: {account_info.get('accountType', 'Unknown')}")
+
+            # >>> PHẦN CODE MỚI ĐỂ ĐỒNG BỘ THỜI GIAN <<<
+            # Lấy thời gian từ máy chủ Binance
+            server_time = self.client.get_server_time()['serverTime']
+            # Lấy thời gian hiện tại của máy tính (tính bằng mili giây)
+            local_time = int(time.time() * 1000)
+            # Tính toán độ lệch
+            timestamp_offset = server_time - local_time
+            # Gán độ lệch này cho client, thư viện sẽ tự động áp dụng cho các request sau
+            self.client.timestamp_offset = timestamp_offset
+            self.logger.info(f"Đã đồng bộ thời gian với máy chủ Binance. Độ lệch: {timestamp_offset}ms")
+            # >>> KẾT THÚC PHẦN CODE MỚI <<<
 
             # Lấy thông tin tài khoản
             account = self.client.get_account()
