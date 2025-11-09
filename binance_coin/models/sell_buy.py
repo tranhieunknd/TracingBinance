@@ -10,22 +10,24 @@ import binance_coin.constants.labels as labels
 # Để đặt tên bảng khác, sử dụng Meta class như dưới đây         
 
 class SellBuy(Model):
-    id = fields.IntField(pk=True)
-    coin_symbol = fields.CharField(max_length=32)
-    interval = fields.CharField(max_length=8)
+    id = fields.IntField(pk=True, generated=True, description="ID tự tăng",)
+    coin_symbol = fields.CharField(max_length=32, description="Mã coin, ví dụ: BTCUSDT")
+    interval = fields.CharField(max_length=8, description="Khung thời gian, ví dụ: 1m, 5m, 15m, 1h, 4h, 1d")
     
-    sell_time = fields.DatetimeField(null=True)
-    sell_price = fields.FloatField(null=True)
+    sell_time = fields.DatetimeField(null=True, description="Thời điểm bán ra")
+    sell_price = fields.FloatField(null=True, description="Giá bán ra")
     
-    buy_time = fields.DatetimeField(null=True)
-    buy_price = fields.FloatField(null=True)
+    buy_time = fields.DatetimeField(null=True, description="Thời điểm mua vào")
+    buy_price = fields.FloatField(null=True, description="Giá mua vào")
     
-    position_active = fields.IntField(default=PositionState.KHONG_VI_THE.value)
-    profit = fields.FloatField(default=0.0)
-    trade_status = fields.CharField(max_length=10, default=labels.TRADE_STATUS_INIT) # O: open, C: closed, I: init, BP: by pass (ko giao dich)
-    
-    max_profit = fields.FloatField(default=0.0)
-    current_profit = fields.FloatField(default=0.0)
+    position_active = fields.IntField(default=PositionState.KHONG_VI_THE.value,\
+                                       description="Trạng thái vị thế; 2: không có vị thế (Không coin), 1: Đang có vị thế (có coin), 3: ko action") # 0: không có vị thế, 1: mua vào, 2: bán ra
+    profit = fields.FloatField(default=0.0, description="Lợi nhuận sau khi bán")
+    trade_status = fields.CharField(max_length=10, default=labels.TRADE_STATUS_INIT, description="Trạng thái giao dịch; O: open, C: closed, I: init, BP: by pass (ko giao dịch)") # O: open, C: closed, I: init, BP: by pass (ko giao dịch)
+
+    max_profit = fields.FloatField(default=0.0, description="Lợi nhuận tối đa")
+    current_profit = fields.FloatField(default=0.0, description="Lợi nhuận hiện tại")
+    current_price = fields.FloatField(null=True)
     modify_time = fields.DatetimeField(auto_now=True)
 
     def __str__(self):

@@ -2,6 +2,7 @@ from datetime import datetime
 from binance_coin.enums.position_state import PositionState
 from binance_coin.models.sell_buy import SellBuy
 import binance_coin.constants.labels as labels
+import binance_coin.utils.common as common_utils
 
 class SellBuyRepo:
     """
@@ -10,9 +11,20 @@ class SellBuyRepo:
     @staticmethod
     async def get_by_symbol_interval(coin_symbol: str, interval: str) -> SellBuy:
         return await SellBuy.filter(coin_symbol=coin_symbol, interval=interval).order_by('-modify_time').first()
-    
+
+    # Lấy đối tượng SellBuy theo coin_symbol và interval, chỉ lấy những đối tượng đang mở
     @staticmethod
     async def get_by_symbol_interval_stable(coin_symbol: str, interval: str) -> SellBuy:
+        """
+        Lấy đối tượng SellBuy theo coin_symbol và interval, chỉ lấy những đối tượng đang mở
+
+        Args:
+            coin_symbol (str): Tên cặp coin (ví dụ: 'BTCUSDT')
+            interval (str): Khoảng thời gian nến (ví dụ: '1m', '5m', '15m', '1h')
+
+        Returns:
+            SellBuy: Đối tượng SellBuy nếu tìm thấy, ngược lại trả về None
+        """
         return await SellBuy.filter(coin_symbol=coin_symbol, interval=interval, trade_status__in=[labels.TRADE_STATUS_OPEN]).order_by('-modify_time').first()
 
     @staticmethod
@@ -76,6 +88,17 @@ class SellBuyRepo:
         if sell_buy and sell_buy.trade_status in [labels.TRADE_STATUS_OPEN]:
             sell_buy.max_profit = max(sell_buy.max_profit, current_profit)
             sell_buy.current_profit = current_profit
+            await sell_buy.save()
+            return True
+        return False
+    
+    
+    @staticmethod
+    async def update_current_profit(sell_buy: SellBuy, current_price: float) -> bool:
+        if sell_buy and sell_buy.trade_status in [labels.TRADE_STATUS_OPEN]:
+            sell_buy.current_price = current_price
+            sell_buy.current_profit = common_utils.calculate_profit_percentage(sell_buy.buy_price, current_price)
+            sell_buy.max_profit = max(sell_buy.max_profit, sell_buy.current_profit)
             await sell_buy.save()
             return True
         return False

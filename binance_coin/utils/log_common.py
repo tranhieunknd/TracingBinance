@@ -6,7 +6,6 @@ import os
 import sys
 import datetime
 
-from binance_coin.utils.common import AsciiFilter, SignalFilter
 from opentelemetry import trace
 from binance_coin.config.env import EnvConfig
 
@@ -26,6 +25,31 @@ log_level = LOG_LEVELS.get(log_level_str.upper(), logging.INFO)
 
 # logging.basicConfig(level=log_level, format='%(asctime)s - %(levelname)s - %(message)s')
 # logger = logging.getLogger(__name__)
+
+
+class AsciiFilter(logging.Filter):
+    def to_ascii(self, text: str) -> str:
+        return str(text).encode('ascii', 'ignore').decode('ascii')
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = self.to_ascii(record.msg)
+        if record.args:
+            record.args = tuple(self.to_ascii(arg) for arg in record.args)
+        return True
+
+# >>> BƯỚC 1: TẠO BỘ LỌC TÍN HIỆU <<<
+class SignalFilter(logging.Filter):
+    """
+    Bộ lọc này chỉ cho phép các log record là tín hiệu Mua/Bán đi qua.
+    Chúng ta nhận diện tín hiệu bằng các emoji đặc trưng.
+    """
+    def filter(self, record: logging.LogRecord) -> bool:
+        # Chuyển record.msg về string để xử lý an toàn
+        msg_str = str(record.msg)
+        
+        # Chỉ cho phép các log chứa emoji tín hiệu hoặc dòng phân cách '==='
+        # return 'MUA' in msg_str or 'BAN' in msg_str or 'BUY' in msg_str or 'SELL' in msg_str  # or msg_str.startswith("=")
+        return record.levelno == logging.WARNING
+
 
 class TraceContextFilter(logging.Filter):
     def filter(self, record):
@@ -86,7 +110,7 @@ def getLog(name=None):
     signal_file_handler.addFilter(ascii_filter) # Tùy chọn: Dùng bộ lọc ASCII cho file signal
     signal_file_handler.addFilter(trace_filter)
 
-    formatter = Milli4Formatter('%(asctime)s - %(levelname)s - [trace_id=%(trace_id)s span_id=%(span_id)s] - %(message)s', datefmt='%Y-%m-%d %H:%M:%S.%f')
+    formatter = Milli4Formatter('%(asctime)s - %(levelname)s - %(name)s [%(trace_id)s, %(span_id)s] - %(message)s', datefmt='%Y-%m-%d %H:%M:%S.%f')
     file_handler.setFormatter(formatter)
     stream_handler.setFormatter(formatter)
     signal_file_handler.setFormatter(formatter)
@@ -103,7 +127,7 @@ def getLog(name=None):
     logger.propagate = False
 
     return logger
-    
+logger = getLog(__name__)
 # FIX: Thêm function để force flush toàn bộ system
 def flush_all_logs():
     """Force flush tất cả output buffers"""

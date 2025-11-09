@@ -9,3 +9,6 @@ POSITION_ACTIVE_CO_VI_THE = 'CO_VI_THE' # ung voi trang thai db OPEN
 POSITION_ACTIVE_KHONG_VI_THE = 'KHONG_VI_THE' # ung voi trang thai db CLOSED
 POSITION_ACTIVE_NONE = 'NONE' # Trạng thái không có hành động
 # ... thêm các nhãn khác nếu cần ...
+
+STATUS_ACTIVE = 'A'
+STATUS_INACTIVE = 'I'

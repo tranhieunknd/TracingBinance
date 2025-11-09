@@ -25,7 +25,7 @@ async def init_db():
             },
             'apps': {
                 'models': {
-                    'models': ['binance_coin.models.sell_buy'],  # Tự động quét toàn bộ models
+                    'models': ['binance_coin.models.sell_buy', 'binance_coin.models.config_coin'],  # Tự động quét toàn bộ models
                     'default_connection': 'default',
                 }
             }
