@@ -1,10 +1,10 @@
+from datetime import datetime, timezone
 
-from datetime import datetime, timezone, timedelta
-from binance_coin.constants import labels
-from binance_coin.models.config_coin import ConfigCoin
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
-from datetime import timedelta
+
+from binance_coin.constants import labels
+from binance_coin.models.config_coin import ConfigCoin
 
 
 class ConfigCoinRepo:
@@ -18,49 +18,73 @@ class ConfigCoinRepo:
         self.config[key] = value
 
     @staticmethod
+    def is_active_window(start_date, end_date, now: datetime) -> bool:
+        if start_date is not None and start_date > now:
+            return False
+        if end_date is not None and end_date <= now:
+            return False
+        return True
+
+    @staticmethod
+    def _active_window_q(now: datetime) -> Q:
+        return (Q(start_date__isnull=True) | Q(start_date__lte=now)) & (
+            Q(end_date__isnull=True) | Q(end_date__gt=now)
+        )
+
+    @staticmethod
     async def get_by_coin_and_interval(coin: str, interval: str) -> ConfigCoin:
-        return await ConfigCoin \
-            .filter(coin_symbol=coin, interval_type=interval, status=labels.STATUS_ACTIVE) \
-            .filter(Q(end_date__isnull=True) | Q(end_date__lt=datetime.now(), start_date__gte=datetime.now())) \
-            .order_by('modify_time') \
+        now = datetime.now(timezone.utc)
+        return (
+            await ConfigCoin.filter(
+                coin_symbol=coin,
+                interval_type=interval,
+                status=labels.STATUS_ACTIVE,
+            )
+            .filter(ConfigCoinRepo._active_window_q(now))
+            .order_by("modify_time")
             .first()
-    
-    # Lấy danh sách các coin đủ lượt cần lấy ra chạy job
+        )
+
     @staticmethod
     async def list_check_active_configs(time_pending: int) -> list[ConfigCoin]:
-        now = datetime.now(timezone.utc) # lay thoi gian hien tai theo UTC
+        now = datetime.now(timezone.utc)
         coins_to_process: list[ConfigCoin] = []
-        async with in_transaction() as conn:
-            # B1: lay ra danh sách các config coin cần check
-            list_coin =  await ConfigCoin \
-                .filter(status=labels.STATUS_ACTIVE) \
-                .filter(Q(end_date__isnull=True) | Q(end_date__lt=now, start_date__gte=now)) \
-                .filter(last_checked_time__lte=now - timedelta(seconds=time_pending)) \
-                .order_by('modify_time') \
+        async with in_transaction():
+            list_coin = (
+                await ConfigCoin.filter(status=labels.STATUS_ACTIVE)
+                .filter(ConfigCoinRepo._active_window_q(now))
+                .filter(last_checked_time__lte=now)
+                .order_by("modify_time")
                 .all()
+            )
 
-            tolerance = timedelta(milliseconds=1)
-            # B2: Cập nhật lại last_checked_time để tránh các job khác lấy cùng lúc
             for coin in list_coin:
-                coin_time = coin.last_checked_time
-                if coin_time.tzinfo is None:
-                    coin_time = coin_time.replace(tzinfo=timezone.utc)
+                if coin.last_checked_time > now:
+                    continue
 
-                # coin_temp_1 = await ConfigCoin.raw(""" SELECT * FROM Manager_Coin WHERE id = $1 AND last_checked_time = $2 """, [coin.id, coin.last_checked_time]) #.first()
-
-                coin_temp_async =ConfigCoin.filter( id=coin.id )
                 if coin.last_checked_unix is not None:
-                    coin_temp_async = coin_temp_async.filter(last_checked_unix=coin.last_checked_unix)
-                
-                sql = coin_temp_async.sql(params_inline=True)
-                coin_temp = await coin_temp_async.first()
+                    last_checked_at = datetime.fromtimestamp(
+                        coin.last_checked_unix, tz=timezone.utc
+                    )
+                else:
+                    last_checked_at = coin.last_checked_time
+                    if last_checked_at.tzinfo is None:
+                        last_checked_at = last_checked_at.replace(tzinfo=timezone.utc)
 
-                updated = await coin_temp_async.update(
-                    last_checked_unix=int(datetime.now(timezone.utc).timestamp()),
-                    last_checked_time=datetime.now(timezone.utc)
+                if (now - last_checked_at).total_seconds() < time_pending:
+                    continue
+
+                updated = await ConfigCoin.filter(
+                    id=coin.id,
+                    last_checked_unix=coin.last_checked_unix,
+                ).update(
+                    last_checked_unix=int(now.timestamp()),
+                    last_checked_time=now,
                 )
 
                 if updated == 1:
-                    # có tìm thấy bản ghi và cập nhật thành công
+                    coin.last_checked_unix = int(now.timestamp())
+                    coin.last_checked_time = now
                     coins_to_process.append(coin)
+
         return coins_to_process

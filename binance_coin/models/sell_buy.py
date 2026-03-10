@@ -26,8 +26,9 @@ class SellBuy(Model):
     trade_status = fields.CharField(max_length=10, default=labels.TRADE_STATUS_INIT, description="Trạng thái giao dịch; O: open, C: closed, I: init, BP: by pass (ko giao dịch)") # O: open, C: closed, I: init, BP: by pass (ko giao dịch)
 
     max_profit = fields.FloatField(default=0.0, description="Lợi nhuận tối đa")
+    max_price = fields.FloatField(null=True, description="Giá tối đa đạt được")
     current_profit = fields.FloatField(default=0.0, description="Lợi nhuận hiện tại")
-    current_price = fields.FloatField(null=True)
+    current_price = fields.FloatField(null=True, description="Giá hiện tại")
     modify_time = fields.DatetimeField(auto_now=True)
 
     def __str__(self):
