@@ -11,7 +11,6 @@ from binance.exceptions import BinanceAPIException
 from dotenv import load_dotenv
 from opentelemetry import trace
 
-import binance_coin.utils.common as common_utils
 import binance_coin.utils.log_common as logCommon
 from binance_coin.config.env import EnvConfig
 from binance_coin.enums.position_state import PositionState
@@ -19,6 +18,8 @@ from binance_coin.models.config_coin import ConfigCoin
 from binance_coin.models.sell_buy import SellBuy
 from binance_coin.repo.sell_buy_repo import SellBuyRepo
 from binance_coin.services.adapter_ewallet_exchange import AdapterEwalletExchange
+from binance_coin.strategies import StrategyContext, get_strategy
+from binance_coin.strategies.registry import enrich_market_data
 
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -31,10 +32,6 @@ os.environ["PYTHONIOENCODING"] = "utf-8"
 class TradingBot:
     """Trading Bot class de quan ly logic trading."""
 
-    _MA_LINE_1_WINDOW: int = 7
-    _MA_LINE_2_WINDOW: int = 25
-    MA_LINE_1_NAME: str = f"MA{_MA_LINE_1_WINDOW}"
-    MA_LINE_2_NAME: str = f"MA{_MA_LINE_2_WINDOW}"
     _job_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def __init__(self, adapter=None, client=None, logger=None):
@@ -64,6 +61,8 @@ class TradingBot:
         ]
         self.sleep_interval = EnvConfig.COIN_SLEEP_INTERVAL_VALUE()
         self.coin_multi_intervals = EnvConfig.COIN_MULTI_INTERVALS_VALUE()
+        self.strategy_name = EnvConfig.TRADING_STRATEGY_VALUE()
+        self.strategy = get_strategy(self.strategy_name)
         self.is_running = True
 
     def get_historical_data(
@@ -92,11 +91,11 @@ class TradingBot:
                     "ignore",
                 ],
             )
-            df = df[["open_time", "close"]].copy()
-            df["open_time"] = pd.to_datetime(df["open_time"], unit="ms")
-            df["close"] = pd.to_numeric(df["close"], errors="coerce")
+            for column in ["open", "high", "low", "close", "volume"]:
+                df[column] = pd.to_numeric(df[column], errors="coerce")
+            df["open_time"] = pd.to_datetime(df["open_time"], unit="ms", utc=True)
             df.dropna(inplace=True)
-            return df
+            return df[["open_time", "open", "high", "low", "close", "volume"]].copy()
         except BinanceAPIException as exc:
             self._logger.error(f"Loi Binance API cho {symbol}: {exc}")
             return None
@@ -104,88 +103,50 @@ class TradingBot:
             self._logger.error(f"Loi khong xac dinh khi tai du lieu {symbol}: {exc}")
             return None
 
-    def calculate_moving_averages(self, df: pd.DataFrame) -> Optional[pd.DataFrame]:
+    def prepare_market_data(self, df: pd.DataFrame) -> Optional[pd.DataFrame]:
         try:
-            if len(df) < TradingBot._MA_LINE_2_WINDOW:
-                self._logger.warning(
-                    f"Khong du du lieu de tinh MA{TradingBot._MA_LINE_2_WINDOW}"
-                )
+            if df is None or len(df) < 60:
+                self._logger.warning("Khong du du lieu de tinh indicator")
                 return None
-
-            df = df.copy()
-            df[self.MA_LINE_1_NAME] = df["close"].rolling(window=self._MA_LINE_1_WINDOW).mean()
-            df[self.MA_LINE_2_NAME] = df["close"].rolling(window=self._MA_LINE_2_WINDOW).mean()
-            df.dropna(inplace=True)
-            df.reset_index(drop=True, inplace=True)
-            return df
+            return enrich_market_data(df)
         except Exception as exc:
-            self._logger.error(f"Loi khi tinh MA: {exc}")
+            self._logger.error(f"Loi khi tinh indicator: {exc}")
             return None
 
     async def analyze_and_signal(
         self,
         coin_config: ConfigCoin,
-        current_position: PositionState,
+        current_position: int,
         buy_price: float,
         max_profit: float,
     ) -> Tuple[PositionState, float]:
         symbol = coin_config.coin_symbol
         interval = coin_config.interval_type
         try:
-            df = self.get_historical_data(symbol, interval)
-            if df is None:
+            raw_df = self.get_historical_data(symbol, interval)
+            if raw_df is None:
                 return PositionState.NONE, 0.0
 
-            df = self.calculate_moving_averages(df)
+            df = self.prepare_market_data(raw_df)
             if df is None or len(df) < 2:
                 self._logger.warning(f"Khong du du lieu de phan tich {symbol}")
                 return PositionState.NONE, 0.0
 
             ticker = self.client.get_symbol_ticker(symbol=symbol)
-            last_candle = df.iloc[-1]
-            previous_candle = df.iloc[-2]
             current_price = float(ticker["price"])
-
-            line_1_last_candle = last_candle[self.MA_LINE_1_NAME]
-            line_2_last_candle = last_candle[self.MA_LINE_2_NAME]
-            line_1_previous_candle = previous_candle[self.MA_LINE_1_NAME]
-            line_2_previous_candle = previous_candle[self.MA_LINE_2_NAME]
-
-            ma_crossover_buy = (
-                line_1_previous_candle < line_2_previous_candle
-                and line_1_last_candle > line_2_last_candle
+            context = StrategyContext(
+                symbol=symbol,
+                interval=interval,
+                current_position=current_position,
+                buy_price=buy_price,
+                max_profit=max_profit,
+                configured_take_profit=coin_config.max_profit,
             )
-            ma7_rising = (
-                line_1_last_candle > line_1_previous_candle
-                and line_1_last_candle < current_price
+            result = self.strategy(df, current_price, context)
+            self._logger.debug(
+                f"{symbol}-{interval} strategy={self.strategy_name} decision={result.position.name} reason={result.reason}"
             )
-            if ma_crossover_buy and ma7_rising and current_position != PositionState.CO_VI_THE.value:
-                return PositionState.CO_VI_THE, current_price
-
-            if current_position == PositionState.CO_VI_THE.value and buy_price:
-                max_profit_config = coin_config.max_profit
-                profit_percent = common_utils.calculate_profit_percentage(
-                    buy_price, current_price
-                )
-                if max_profit_config and profit_percent > max_profit_config:
-                    return PositionState.KHONG_VI_THE, current_price
-                if profit_percent < -1.0:
-                    return PositionState.KHONG_VI_THE, current_price
-                if max_profit * 2 / 3 > profit_percent > 2.0:
-                    return PositionState.KHONG_VI_THE, current_price
-                if max_profit_config == 0 and profit_percent >= 10.0:
-                    return PositionState.KHONG_VI_THE, current_price
-
-            ma_crossover_sell = (
-                line_1_previous_candle > line_2_previous_candle
-                and line_1_last_candle < line_2_last_candle
-            )
-            ma7_falling = line_1_last_candle < line_1_previous_candle
-            if ma_crossover_sell and ma7_falling and current_position == PositionState.CO_VI_THE.value:
-                return PositionState.KHONG_VI_THE, current_price
-
-            self._force_flush_logs()
-            return PositionState.NONE, current_price
+            return result.position, result.price
         except Exception as exc:
             self._logger.error(f"Loi khi phan tich {symbol}: {exc}")
             return PositionState.NONE, 0.0
@@ -213,7 +174,7 @@ class TradingBot:
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
                 current_price = float(ticker["price"])
                 self._logger.warning(
-                    f"Executing BUY order id {obj_sell_buy.id} for {symbol} interval {obj_sell_buy.interval} at price suggest {price_suggest:.4f} and market value {current_price:,.4f}"
+                    f"Executing BUY order id {obj_sell_buy.id} for {symbol} interval {obj_sell_buy.interval} at price suggest {price_suggest:.4f} and market value {current_price:,.4f} using {self.strategy_name}"
                 )
 
             elif position_suggest == PositionState.KHONG_VI_THE:
@@ -225,7 +186,7 @@ class TradingBot:
                 ticker = self.client.get_symbol_ticker(symbol=symbol)
                 current_price = float(ticker["price"])
                 self._logger.warning(
-                    f"Executing SELL order for {symbol} interval {obj_sell_buy.interval} at price {price_suggest:.4f} and market value {current_price:,.4f} with effective {obj_sell_buy.profit}"
+                    f"Executing SELL order for {symbol} interval {obj_sell_buy.interval} at price {price_suggest:.4f} and market value {current_price:,.4f} with effective {obj_sell_buy.profit} using {self.strategy_name}"
                 )
         except Exception as exc:
             self._logger.error(f"Error processing signal for {symbol}: {exc}")
@@ -275,6 +236,7 @@ class TradingBot:
                     coin_symbol=symbol,
                     interval_type=interval,
                     last_checked_time=None,
+                    max_profit=0.0,
                 )
                 await self.process_coin_job(coin_config)
             except Exception as exc:
@@ -285,7 +247,9 @@ class TradingBot:
     async def run(self):
         self._logger.info("=" * 50)
         self._logger.info("STARTING TRADING BOT")
-        self._logger.info(f"Coin list: {', '.join(self.coin_symbol_list)}")
+        self._logger.info(
+            f"Coin list: {', '.join(self.coin_symbol_list)} | strategy={self.strategy_name}"
+        )
         mode = EnvConfig.MODE_VALUE().lower()
         if mode == "multi":
             self._logger.info("Running in multi mode with APScheduler.")

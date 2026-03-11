@@ -18,3 +18,10 @@ bot_state.json
 *.sqlite3*
 *.json
 *.db
+venv/
+__pycache__/
+.venv/
+*.pyc
+.DS_Store
+.env
+config.ini

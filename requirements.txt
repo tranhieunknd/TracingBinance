@@ -10,6 +10,8 @@ attrs==25.3.0
 autopep8==2.3.2
 certifi==2025.4.26
 charset-normalizer==3.4.2
+click==8.3.0
+colorama==0.4.6
 concurrent-log-handler==0.9.28
 dateparser==1.2.1
 frozenlist==1.6.2
